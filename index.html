@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src http://127.0.0.1:8765; frame-src blob:; object-src blob:">
+<title>MT Builder</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>MT Builder</h1><span id="status" class="pill">مش متصل</span></header>
+<main>
+  <section class="card">
+    <h2>الاتصال بالـ backend</h2>
+    <p class="hint">شغّل <code>start.command</code> على جهازك والصق الـ Token هنا.</p>
+    <form id="connect" class="row">
+      <input id="token" type="password" placeholder="Token" autocomplete="off" required>
+      <button>اتصل</button>
+      <button type="button" id="ping" disabled>جرّب Claude</button>
+    </form>
+    <p id="info" class="hint" role="status"></p>
+  </section>
+  <section class="card">
+    <h2>MT السنة اللي فاتت</h2>
+    <input id="file" type="file" accept=".zip" disabled>
+    <p id="error" class="error" role="alert"></p>
+    <div id="mt"></div>
+  </section>
+  <dialog id="viewer">
+    <div class="row"><strong id="vtitle"></strong><button id="close">إغلاق</button></div>
+    <iframe id="pdf" title="معاينة السلايد"></iframe>
+    <pre id="tex" dir="ltr"></pre>
+  </dialog>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
