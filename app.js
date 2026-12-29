@@ -5,7 +5,8 @@ const ACTIONS = { keep: ["Keep", "ok"], delete: ["Delete", "bad"], correct: ["Ed
 const VERDICT = { ok: ["المدة مناسبة", "ok"], too_long: ["Too Long", "bad"], too_short: ["Too Short", "warn"] };
 let token = sessionStorage.getItem("mt-token") || "";
 let sessions = [], key = null, data = null, tab = "slides", timer = null, lang = "ar", style = "pure";
-const images = new Map();
+const images = new Map(), ready = new Map(), cards = new Map(), drafts = new Map(), selected = new Set();
+let bulk = null, waiting = [], active = 0;
 
 async function api(path, body) {
   const options = { headers: { "X-Token": token } };
@@ -74,7 +75,7 @@ function showList() {
 
 async function open(session) {
   key = session.key;
-  images.clear();
+  for (const cache of [images, ready, cards, drafts, selected]) cache.clear();
   tab = "slides";
   $("list").hidden = true;
   $("session").hidden = false;
@@ -127,60 +128,139 @@ function draw() {
   window.scrollTo(0, scroll);
 }
 
-/* Slide pictures are fetched with the token, then shown from memory. */
-function picture(slide, version) {
-  const box = el("div");
-  const id = `${slide.key}/${lang}/${version}/${version === "new" ? (slide.decision?.["new_tex_" + lang] || "").length + slide.thread.length : ""}`;
+/* Slide pictures are fetched with the token, a few at a time, then shown from memory. */
+function queue(work) {
+  return new Promise((resolve, reject) => {
+    waiting.push(() => work().then(resolve, reject).finally(() => { active--; pump(); }));
+    pump();
+  });
+}
+function pump() {
+  while (active < 3 && waiting.length) { active++; waiting.shift()(); }
+}
+
+function zoom(src) {
+  const view = el("div", { className: "zoom", onclick: () => view.remove() }, el("img", { src, alt: "" }));
+  document.body.append(view);
+}
+
+function picture(slide, version, l = lang) {
+  const box = el("div", { className: "pic" });
+  const tex = (version === "new" && slide.decision?.["new_tex_" + l]) || slide[l]?.tex || "";
+  const id = `${key}/${slide.key}/${l}/${version}/${version === "new" ? tex : ""}`;
+  const show = (urls) => box.replaceChildren(...urls.map((src) => el("img", { src, alt: "سلايد " + slide.key, onclick: () => zoom(src) })));
+  if (ready.has(id)) { show(ready.get(id)); return box; }
   if (!images.has(id)) {
-    images.set(id, (async () => {
-      const names = await (await api(`/s/${key}/png/${slide.key}/${lang}/${version}`)).json();
-      return Promise.all(names.map(async (n) => URL.createObjectURL(await (await api(`/s/${key}/page/${n}`)).blob())));
-    })());
+    const session = key;
+    images.set(id, queue(async () => {
+      const names = await (await api(`/s/${session}/png/${slide.key}/${l}/${version}`)).json();
+      const urls = await Promise.all(names.map(async (n) => URL.createObjectURL(await (await api(`/s/${session}/page/${n}`)).blob())));
+      ready.set(id, urls);
+      return urls;
+    }));
   }
-  images.get(id).then(
-    (urls) => box.replaceChildren(...urls.map((src) => el("img", { src, alt: "سلايد " + slide.key }))),
-    (err) => box.replaceChildren(el("p", { className: "error", textContent: "ماعرفتش أعرض السلايد: " + err.message.slice(-200) }),
-      el("pre", { textContent: (version === "new" && slide.decision?.["new_tex_" + lang]) || slide[lang]?.tex || "" })));
-  box.append(el("p", { className: "hint", textContent: "بحمّل السلايد…" }));
+  box.append(el("div", { className: "skeleton", textContent: "بحمّل السلايد…" }));
+  images.get(id).then(show, (err) => box.replaceChildren(
+    el("p", { className: "error", textContent: "ماعرفتش أعرض السلايد: " + err.message.slice(-200) }),
+    el("pre", { textContent: tex })));
   return box;
 }
 
-function slideCard(state, slide, number) {
+const isOpen = (slide) => Boolean(slide.decision) && !slide.agreed;
+
+/* One language: original, then Claude's decision, then the result when there is an edit. */
+function slideRow(slide, l, action) {
+  const d = slide.decision;
+  const column = (title, ...content) => el("div", { className: "col" }, el("span", { className: "label", textContent: title }), ...content);
+  const edited = d?.action === "edit" && d["new_tex_" + l];
+  const name = l === "en" ? "English" : "عربي";
+  return el("div", { className: "lane" + (edited ? "" : " two") },
+    column("الأصل · " + name, slide[l] ? picture(slide, "old", l) : el("p", { className: "hint", textContent: "مفيش نسخة باللغة دي" })),
+    el("div", { className: "verdict " + (action?.[1] || "") }, action ? pill(...action) : pill("لسه من غير قرار"),
+      d ? el("p", { textContent: d.reason_ar }) : null),
+    edited ? column("بعد التعديل · " + name, picture(slide, "new", l)) : null);
+}
+
+function slideCard(slide, number) {
   const d = slide.decision;
   const action = d ? ACTIONS[d.action === "edit" ? d.edit_type : d.action] : null;
-  const edited = d && d["new_tex_" + lang];
-  const pictures = el("div", {}, slide[lang] ? picture(slide, "old") : el("p", { className: "hint", textContent: "مفيش نسخة باللغة دي" }),
-    edited ? el("p", { className: "hint", textContent: "بعد التعديل المقترح:" }) : null,
-    edited ? picture(slide, "new") : null);
-  const comment = el("textarea", { placeholder: "تعليقك لـ Claude…" });
-  const reply = (verdict) => (e) => send("/slide", { slide: slide.key, verdict, comment: comment.value }, e.target);
-  const side = el("div", {},
-    el("div", { className: "row" }, el("b", { textContent: "سلايد " + number }), action ? pill(...action) : pill("لسه من غير قرار"),
+  const comment = el("textarea", { placeholder: "تعليقك على السلايد دي لـ Claude…", value: drafts.get(slide.key) || "",
+    oninput: (e) => drafts.set(slide.key, e.target.value) });
+  const reply = (verdict) => (e) => guard(async () => {
+    if (bulk) throw new Error("استنى القرار الجماعي يخلص.");
+    update(await (await api(`/s/${key}/slide`, { slide: slide.key, verdict, comment: comment.value })).json());
+    drafts.delete(slide.key);
+  }, e.target);
+  const check = el("input", { type: "checkbox", className: "pick", checked: selected.has(slide.key),
+    onchange: (e) => { if (e.target.checked) selected.add(slide.key); else selected.delete(slide.key); draw(); } });
+  return el("article", { className: "card slide-card enter " + (slide.agreed ? "agreed" : ""), onanimationend: (e) => e.currentTarget.classList.remove("enter") },
+    el("header", { className: "row" }, isOpen(slide) ? el("label", { className: "row" }, check, el("b", { textContent: "سلايد " + number })) : el("b", { textContent: "سلايد " + number }),
       slide.agreed ? pill("✓ متفق عليه", "ok") : null),
-    d ? el("p", { textContent: d.reason_ar }) : null,
-    el("div", { className: "thread" }, ...slide.thread.map((m) => el("p", { className: m.role === "you" ? "hint" : "",
-      textContent: (m.role === "you" ? (m.verdict === "reject" ? "أنت (رافض): " : "أنت: ") : "Claude: ") + m.text }))),
-    d && !slide.agreed ? comment : null,
-    d && !slide.agreed ? el("div", { className: "row" }, button("موافق تماماً", reply("agree")),
-      button("رافض", reply("reject"), "ghost"), button("موافق بتعليق", reply("comment"), "ghost")) : null);
-  return el("div", { className: "card slide" }, pictures, side);
+    slideRow(slide, "en", action),
+    slideRow(slide, "ar", action),
+    slide.thread.length ? el("div", { className: "thread" }, ...slide.thread.map((m) => el("p", { className: "bubble " + (m.role === "you" ? "mine" : ""),
+      textContent: (m.role === "you" ? (m.verdict === "reject" ? "أنت (رافض): " : "أنت: ") : "Claude: ") + m.text }))) : null,
+    isOpen(slide) ? el("div", { className: "actions" }, comment, el("div", { className: "row" },
+      button("✓ موافق تماماً", reply("agree"), "yes"), button("✕ رافض", reply("reject"), "no"), button("موافق بتعليق", reply("comment"), "ghost"))) : null);
+}
+
+/* Agree or reject every ticked slide, one after the other. */
+async function decideMany(verdict) {
+  const session = key, keys = [...selected];
+  bulk = { done: 0, total: keys.length };
+  draw();
+  await guard(async () => {
+    for (const slide of keys) {
+      if (key !== session) break;
+      update(await (await api(`/s/${session}/slide`, { slide, verdict, comment: "" })).json());
+      selected.delete(slide);
+      bulk.done++;
+      draw();
+    }
+  });
+  bulk = null;
+  if (key === session) draw();
+}
+
+function bulkBar(state) {
+  const open = state.slides.filter(isOpen);
+  for (const k of [...selected]) if (!open.some((s) => s.key === k)) selected.delete(k);
+  if (!open.length) return null;
+  const all = el("input", { type: "checkbox", className: "pick", checked: selected.size === open.length, disabled: Boolean(bulk),
+    onchange: (e) => { selected.clear(); if (e.target.checked) open.forEach((s) => selected.add(s.key)); cards.clear(); draw(); } });
+  const yes = button("✓ موافق على المحدد", () => decideMany("agree"), "yes");
+  const no = button("✕ ارفض المحدد", () => decideMany("reject"), "no");
+  yes.disabled = no.disabled = !selected.size || Boolean(bulk);
+  return el("div", { className: "bulk" }, el("label", { className: "row" }, all, el("span", { textContent: "اختار الكل" })),
+    el("span", { className: "hint", textContent: bulk ? `بنفّذ ${Math.min(bulk.done + 1, bulk.total)} من ${bulk.total}…` : `محدد ${selected.size} من ${open.length}` }),
+    yes, no);
+}
+
+/* Unchanged cards keep their node, so pictures, typing and scroll stay put. */
+function cached(slide, number) {
+  const sig = JSON.stringify([slide, number, selected.has(slide.key)]);
+  if (cards.get(slide.key)?.sig !== sig) cards.set(slide.key, { sig, node: slideCard(slide, number) });
+  return cards.get(slide.key).node;
 }
 
 function slidesView(state) {
-  const toggle = el("div", { className: "row" }, ...["ar", "en"].map((l) => button(l.toUpperCase(), () => { lang = l; draw(); }, lang === l ? "on" : "ghost")));
-  const out = [toggle];
+  const out = [];
   const undecided = state.slides.some((s) => !s.decision);
   if (undecided && !data.job.running) out.push(button("اطلب قرارات Claude للسلايدات", (e) => send("/run", {}, e.target)));
+  const agreed = state.slides.filter((s) => s.agreed).length;
+  const progress = el("progress", { max: state.slides.length || 1, value: agreed });
+  out.push(el("div", { className: "row" }, progress, el("span", { className: "hint", textContent: `${agreed} / ${state.slides.length} متفق عليها` })));
+  const bar = bulkBar(state);
   state.sections.forEach((section, index) => {
-    out.push(el("h3", { textContent: section[lang] }));
-    state.slides.forEach((s, n) => { if (s.section === index) out.push(slideCard(state, s, n + 1)); });
+    out.push(el("h3", { textContent: `${section.ar} · ${section.en}` }));
+    state.slides.forEach((s, n) => { if (s.section === index) out.push(cached(s, n + 1)); });
   });
-  const open = state.slides.filter((s) => !s.agreed).length;
+  const open = state.slides.length - agreed;
   const next = button(open ? `فاضل ${open} سلايد من غير موافقة` : (state.items ? "إعادة توزيع الأسئلة من الأول" : "التالي: الأسئلة والواجب"),
     (e) => { if (!state.items || confirm("قراراتك على الأسئلة هتتمسح. تكمل؟")) send("/questions", {}, e.target); });
   next.disabled = open > 0 || data.job.running;
-  out.push(next);
-  return out;
+  out.push(next, bar);
+  return out.filter(Boolean);
 }
 
 function questionText(q, id) {
@@ -237,7 +317,7 @@ function questionsView(state) {
     out.push(el("h3", { textContent: section[lang] }));
     live.filter((i) => !keys.includes(i.after)).forEach((i) => out.push(questionCard(state, i)));
     for (const slide of own) {
-      out.push(el("div", { className: "card slide" }, slide[lang] ? picture(slide, slide.decision?.["new_tex_" + lang] ? "new" : "old") : el("div"),
+      out.push(el("div", { className: "card slide" }, slide[lang] ? picture(slide, slide.decision?.["new_tex_" + lang] ? "new" : "old", lang) : el("div"),
         el("div", {}, el("b", { textContent: "سلايد شرح" }))));
       live.filter((i) => i.after === slide.key).forEach((i) => out.push(questionCard(state, i)));
     }
