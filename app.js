@@ -8,7 +8,9 @@ let theme = pref("mt-theme", matchMedia("(prefers-color-scheme: dark)").matches 
 const t = (ar, en) => (ui === "en" ? en : ar);
 const ACTIONS = { keep: ["Keep", "ok"], delete: ["Delete", "bad"], correct: ["Edit · Correct", "warn"], add: ["Edit · Add content", "warn"] };
 const verdictPill = (v) => ({ ok: [t("المدة مناسبة", "On time"), "ok"], too_long: ["Too Long", "bad"], too_short: ["Too Short", "warn"] })[v];
-let token = sessionStorage.getItem("mt-token") || "";
+const linked = new URLSearchParams(location.hash.slice(1)).get("token"); // the desktop icon opens the page with it
+if (linked) history.replaceState(null, "", location.pathname);
+let token = linked || sessionStorage.getItem("mt-token") || "";
 let sessions = [], key = null, data = null, tab = "slides", timer = null, lang = "ar", style = pref("mt-style", "pure");
 const images = new Map(), ready = new Map(), cards = new Map(), drafts = new Map(), selected = new Set();
 let bulk = null, waiting = [], active = 0;
@@ -61,9 +63,10 @@ async function connect() {
   if (!health.v2_found) throw new Error(t("الـ backend مش لاقي فولدر الأداة القديمة. حط MT_V2_ROOT في ملف .env.", "The backend cannot find the old tool folder. Set MT_V2_ROOT in .env."));
   sessions = await (await api("/sessions")).json();
   sessionStorage.setItem("mt-token", token);
-  $("status").dataset.en = "Connected";
-  $("status").dataset.ar = "متصل";
-  $("status").textContent = t("متصل", "Connected");
+  const version = health.version ? " · " + health.version : "";
+  $("status").dataset.en = "Connected" + version;
+  $("status").dataset.ar = "متصل" + version;
+  $("status").textContent = t("متصل", "Connected") + version;
   $("status").className = "pill ok";
   $("connect-card").hidden = true;
   $("grade").replaceChildren(...[...new Set(sessions.map((s) => s.grade))].map((g) => el("option", { value: g, textContent: "Grade " + g })));
