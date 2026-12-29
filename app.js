@@ -349,13 +349,13 @@ function questionCard(state, item) {
   const act = (action) => (e) => send("/question", { uid: item.uid, action, note: note.value,
     question_id: action === "replace" ? id.value : "", style }, e.target);
   const role = item.kind === "homework" ? t("واجب", "Homework") : item.role === "example" ? t("مثال", "Example") : t("مثال تفاعلي", "Interactive example");
-  const kept = state.items.filter((i) => i.kind === "live").concat(state.items.filter((i) => i.kind === "homework"));
+  const kept = state.sections.flatMap((_, s) => ["live", "homework"].flatMap((kind) => state.items.filter((i) => i.section === s && i.kind === kind)));
   const number = kept.indexOf(item) + 1;
   return el("div", { className: "card q" + (item.status === "ok" ? " done" : ""), id: "q-" + item.uid },
     el("div", { className: "row" },
       el("input", { type: "checkbox", className: "pick", checked: picked.has(item.uid), ariaLabel: t("اختار السؤال", "Select the question"),
         onchange: (e) => { if (e.target.checked) picked.add(item.uid); else picked.delete(item.uid); questionBar(state); } }),
-      pill(role), item.kind === "homework" ? pill(t(`سكشن ${item.section + 1}`, `Section ${item.section + 1}`)) : null,
+      pill(role),
       item.status === "ok" ? pill(t("✓ تمام", "✓ OK"), "ok") : null),
     el("div", { className: "pair" }, questionSide(item.en_id, "en", number, item.draft?.en), questionSide(item.ar_id, "ar", number, item.draft?.ar)),
     item.reply ? el("p", { dir: "auto", textContent: "Claude: " + item.reply }) : null,
@@ -452,10 +452,11 @@ function questionsView(state) {
         el("div", {}, el("b", { textContent: t("سلايد شرح", "Explanation slide") }))));
       block.push(...live.filter((i) => i.after === slide.key).map((i) => questionCard(state, i)));
     }
+    const homework = state.items.filter((i) => i.section === index && i.kind === "homework");
+    block.push(el("h4", { textContent: t(`واجب السكشن (${homework.length})`, `Section homework (${homework.length})`) }),
+      ...homework.map((i) => questionCard(state, i)));
     out.push(sectionBlock(sectionTitle(state, index), ...block));
   });
-  const homework = state.items.filter((i) => i.kind === "homework");
-  out.push(sectionBlock(t(`واجب الحصة (${homework.length})`, `Session homework (${homework.length})`), ...homework.map((i) => questionCard(state, i))));
   const recap = (l) => el("div", {}, el("span", { className: "label", textContent: l === "en" ? "English" : t("عربي", "Arabic") }),
     state.recap?.[l] ? picture({ key: "recap", decision: { ["new_tex_" + l]: state.recap[l] } }, "new", l)
       : el("p", { className: "hint", textContent: t("لسه مفيش ملخص", "No summary yet") }));
