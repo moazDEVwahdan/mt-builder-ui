@@ -331,7 +331,8 @@ function questionCard(state, item) {
   const act = (action) => (e) => send("/question", { uid: item.uid, action, note: note.value,
     question_id: action === "replace" ? id.value : "", style }, e.target);
   const role = item.kind === "homework" ? "واجب" : item.role === "example" ? "مثال" : "مثال تفاعلي";
-  const number = state.items.indexOf(item) + 1;
+  const kept = state.items.filter((i) => i.kind === "live").concat(state.items.filter((i) => i.kind === "homework"));
+  const number = kept.indexOf(item) + 1;
   return el("div", { className: "card q" + (item.status === "ok" ? " done" : ""), id: "q-" + item.uid },
     el("div", { className: "row" }, pill(role), item.status === "ok" ? pill("✓ تمام", "ok") : null),
     el("div", { className: "pair" }, questionSide(item.en_id, "en", number), questionSide(item.ar_id, "ar", number)),
@@ -347,11 +348,11 @@ function summary(report) {
   const lines = report.sections.map((s, i) => el("div", { className: "row" },
     el("b", { textContent: "سكشن " + (i + 1) }),
     el("span", { textContent: `${s.slides} شرح · ${s.examples} مثال · ${s.interactive} تفاعلي = ${s.minutes} / ${s.target} دقيقة` }),
-    pill(...VERDICT[s.verdict]),
-    pill(`واجب ${s.homework} (${report.section_homework_range.join("–")})`, s.homework_ok ? "ok" : "warn")));
+    pill(...VERDICT[s.verdict])));
   return el("div", { className: "card" }, ...lines,
     el("div", { className: "row" }, el("b", { textContent: `الحصة: ${report.minutes} / ${report.planned} دقيقة` }), pill(...VERDICT[report.verdict]),
-      pill(`إجمالي الواجب ${report.homework} (${report.homework_range.join("–")})`)));
+      pill(`واجب الحصة ${report.homework} (${report.homework_range.join("–")})`,
+        report.homework >= report.homework_range[0] && report.homework <= report.homework_range[1] ? "ok" : "warn")));
 }
 
 function questionsView(state) {
@@ -373,11 +374,14 @@ function questionsView(state) {
         el("div", {}, el("b", { textContent: "سلايد شرح" }))));
       live.filter((i) => i.after === slide.key).forEach((i) => out.push(questionCard(state, i)));
     }
-    out.push(el("h3", { textContent: "الواجب" }));
-    state.items.filter((i) => i.section === index && i.kind === "homework").forEach((i) => out.push(questionCard(state, i)));
   });
+  const homework = state.items.filter((i) => i.kind === "homework");
+  out.push(el("h3", { textContent: `واجب الحصة (${homework.length})` }), ...homework.map((i) => questionCard(state, i)));
+  const recap = (l) => el("div", {}, el("span", { className: "label", textContent: l === "en" ? "English" : "عربي" }),
+    state.recap?.[l] ? picture({ key: "recap", decision: { ["new_tex_" + l]: state.recap[l] } }, "new", l)
+      : el("p", { className: "hint", textContent: "لسه مفيش ملخص" }));
   out.push(el("div", { className: "card" }, el("b", { textContent: "سلايد الملخص" }),
-    el("pre", { textContent: state.recap?.[lang] || "" })));
+    el("div", { className: "pair" }, recap("en"), recap("ar"))));
   return out;
 }
 
