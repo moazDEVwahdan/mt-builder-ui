@@ -7,6 +7,9 @@ let token = sessionStorage.getItem("mt-token") || "";
 let sessions = [], key = null, data = null, tab = "slides", timer = null, lang = "ar", style = "pure";
 const images = new Map(), ready = new Map(), cards = new Map(), drafts = new Map(), selected = new Set();
 let bulk = null, waiting = [], active = 0;
+const questionsById = new Map();
+MathLive.MathfieldElement.fontsDirectory = new URL("vendor/fonts", location.href).href;
+MathLive.MathfieldElement.soundsDirectory = null;
 
 async function api(path, body) {
   const options = { headers: { "X-Token": token } };
@@ -75,7 +78,7 @@ function showList() {
 
 async function open(session) {
   key = session.key;
-  for (const cache of [images, ready, cards, drafts, selected]) cache.clear();
+  for (const cache of [images, ready, cards, drafts, selected, questionsById]) cache.clear();
   tab = "slides";
   $("list").hidden = true;
   $("session").hidden = false;
@@ -263,14 +266,63 @@ function slidesView(state) {
   return out.filter(Boolean);
 }
 
-function questionText(q, id) {
-  if (!id) return el("p", { className: "hint", textContent: "لسه مفيش سؤال" });
-  const lines = [];
-  for (const part of q?.parts?.length ? q.parts : [q || {}]) {
-    lines.push(el("p", { className: "stem", textContent: part.stem || q?.stem || q?.error || "مقدرتش أقرا السؤال" }));
-    for (const c of part.choices || []) lines.push(el("div", { textContent: "• " + (c.text || "[صورة]") }));
+/* Questions look as they do in QMS: the same HTML, drawn with Nagwa's own math library. */
+function rich(html, language) {
+  const box = el("span", { className: "rich" });
+  box.append(DOMPurify.sanitize(String(html ?? ""), {
+    RETURN_DOM_FRAGMENT: true, ADD_TAGS: ["math-field"], FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
+    ADD_ATTR: ["value", "locale", "read-only", "default-mode", "data-node-type", "data-node-variation"],
+  }));
+  for (const field of box.querySelectorAll("math-field")) {
+    field.setAttribute("locale", field.getAttribute("locale") || language);
+    field.setAttribute("read-only", "true");
+    field.setAttribute("math-virtual-keyboard-policy", "manual");
   }
-  return el("div", { dir: "auto" }, ...lines);
+  return box;
+}
+
+const TYPES = { mcq: "MCQ", mrq: "MRQ", frq: "FRQ", input: "Input", gap: "Gap", matching: "Matching", ordering: "Ordering" };
+const letter = (label, language) => (language === "ar" ? { A: "أ", B: "ب", C: "ج", D: "د", E: "هـ", F: "و" }[label] || label : label);
+
+function answerBox(language, ...content) {
+  return el("div", { className: "answer" }, el("b", { textContent: language === "ar" ? "✔ الإجابة:" : "✔ Answer:" }), ...content.filter(Boolean));
+}
+
+function partView(part, language) {
+  const out = [el("div", { className: "stem" }, rich(part.stem, language))];
+  const line = (entry) => el("div", {}, rich(entry?.value ?? entry?.text ?? entry, language));
+  if (part.choices?.length) {
+    out.push(...part.choices.map((c) => el("div", { className: "choice" + (c.is_correct ? " right" : "") },
+      el("span", { className: "letter", textContent: letter(c.label, language) }), rich(c.value, language))));
+  } else {
+    const items = Array.isArray(part.items) ? part.items : [...(part.items?.A || []), ...(part.items?.B || [])];
+    out.push(...items.map(line));
+    const value = part.correct_answer?.value;
+    const shown = [value !== undefined && typeof value !== "object" ? line({ value: String(value) }) : null,
+      ...(part.gap_keys || part.gaps || []).map(line),
+      part.explanation ? el("div", {}, rich(part.explanation, language)) : null].filter(Boolean);
+    if (shown.length) out.push(answerBox(language, ...shown));
+  }
+  return el("div", {}, ...out);
+}
+
+function questionSide(id, language, number) {
+  const body = el("div", {}, el("div", { className: "skeleton short", textContent: "بحمّل السؤال…" }));
+  const type = el("b", { textContent: "Question " + number });
+  const side = el("div", { className: "qms", dir: language === "ar" ? "rtl" : "ltr", lang: language },
+    el("div", { className: "qhead" }, el("div", {}, type, el("div", { className: "hint", dir: "ltr", textContent: id || "" })),
+      pill(language === "ar" ? "ترجمة" : "English", "ok")),
+    body);
+  if (!id) { body.replaceChildren(el("p", { className: "hint", textContent: "لسه مفيش سؤال" })); return side; }
+  if (!questionsById.has(id)) questionsById.set(id, queue(async () => (await api(`/question/${id}`)).json()));
+  questionsById.get(id).then((q) => {
+    type.textContent = `Question ${number} · ${q.parts.length > 1 ? "Multipart" : TYPES[q.parts[0]?.type] || q.parts[0]?.type || ""}`;
+    body.replaceChildren(q.intro ? el("div", { className: "stem" }, rich(q.intro, language)) : "", ...q.parts.map((p) => partView(p, language)));
+  }, (err) => {
+    questionsById.delete(id);
+    body.replaceChildren(el("p", { className: "error", textContent: "ماعرفتش أقرا السؤال من QMS: " + err.message.slice(-200) }));
+  });
+  return side;
 }
 
 function questionCard(state, item) {
@@ -279,14 +331,14 @@ function questionCard(state, item) {
   const act = (action) => (e) => send("/question", { uid: item.uid, action, note: note.value,
     question_id: action === "replace" ? id.value : "", style }, e.target);
   const role = item.kind === "homework" ? "واجب" : item.role === "example" ? "مثال" : "مثال تفاعلي";
-  return el("div", { className: "card q" + (item.status === "ok" ? " done" : "") },
-    el("div", { className: "row" }, pill(role), el("span", { className: "hint", dir: "ltr", textContent: (lang === "ar" ? item.ar_id : item.en_id) || "" }),
-      item[lang]?.question_type ? pill(item[lang].question_type) : null, item.status === "ok" ? pill("✓ تمام", "ok") : null),
-    questionText(item[lang], lang === "ar" ? item.ar_id : item.en_id),
+  const number = state.items.indexOf(item) + 1;
+  return el("div", { className: "card q" + (item.status === "ok" ? " done" : ""), id: "q-" + item.uid },
+    el("div", { className: "row" }, pill(role), item.status === "ok" ? pill("✓ تمام", "ok") : null),
+    el("div", { className: "pair" }, questionSide(item.en_id, "en", number), questionSide(item.ar_id, "ar", number)),
     item.reply ? el("p", { textContent: "Claude: " + item.reply }) : null,
     item.new_source ? el("div", {}, el("p", { className: "hint", textContent: "سؤال جديد: انشره في Questions Authoring Tool، وبعدين حط الـ id هنا واضغط استبدل." }),
       el("pre", { textContent: item.new_source }), button("نسخ", () => navigator.clipboard.writeText(item.new_source), "ghost")) : null,
-    el("div", { className: "row" }, button("تمام", act("ok")), button("احذف", act("delete"), "ghost")),
+    el("div", { className: "row" }, button("✓ تمام", act("ok"), "yes"), button("احذف", act("delete"), "no")),
     el("details", {}, el("summary", { textContent: "استبدل" }), note,
       el("div", { className: "row" }, id, button("استبدل", act("replace")), button("اكتب سؤال جديد", act("write"), "ghost"))));
 }
