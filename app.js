@@ -381,7 +381,8 @@ function questionsView(state) {
     state.recap?.[l] ? picture({ key: "recap", decision: { ["new_tex_" + l]: state.recap[l] } }, "new", l)
       : el("p", { className: "hint", textContent: "لسه مفيش ملخص" }));
   out.push(el("div", { className: "card" }, el("b", { textContent: "سلايد الملخص" }),
-    el("div", { className: "pair" }, recap("en"), recap("ar"))));
+    el("div", { className: "pair" }, recap("en"), recap("ar")),
+    button("أعد كتابة الملخص", (e) => send("/recap", {}, e.target), "ghost")));
   return out;
 }
 
