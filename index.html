@@ -3,34 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src http://127.0.0.1:8765; frame-src blob:; object-src blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src http://127.0.0.1:8765; img-src blob:">
 <title>MT Builder</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header><h1>MT Builder</h1><span id="status" class="pill">مش متصل</span></header>
 <main>
-  <section class="card">
-    <h2>الاتصال بالـ backend</h2>
+  <section class="card" id="connect-card">
     <p class="hint">شغّل <code>start.command</code> على جهازك والصق الـ Token هنا.</p>
     <form id="connect" class="row">
       <input id="token" type="password" placeholder="Token" autocomplete="off" required>
       <button>اتصل</button>
-      <button type="button" id="ping" disabled>جرّب Claude</button>
     </form>
     <p id="info" class="hint" role="status"></p>
   </section>
-  <section class="card">
-    <h2>MT السنة اللي فاتت</h2>
-    <input id="file" type="file" accept=".zip" disabled>
-    <p id="error" class="error" role="alert"></p>
-    <div id="mt"></div>
+  <section id="list" hidden>
+    <div class="card row">
+      <select id="grade"></select>
+      <ol id="sessions"></ol>
+    </div>
   </section>
-  <dialog id="viewer">
-    <div class="row"><strong id="vtitle"></strong><button id="close">إغلاق</button></div>
-    <iframe id="pdf" title="معاينة السلايد"></iframe>
-    <pre id="tex" dir="ltr"></pre>
-  </dialog>
+  <section id="session" hidden>
+    <div class="row">
+      <button id="back" class="ghost">→ الحصص</button>
+      <h2 id="title"></h2>
+    </div>
+    <nav id="tabs" class="row"></nav>
+    <p id="job" class="note" hidden></p>
+    <p id="error" class="error" role="alert"></p>
+    <div id="body"></div>
+  </section>
 </main>
 <script src="app.js"></script>
 </body>
