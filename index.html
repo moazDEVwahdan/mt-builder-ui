@@ -8,13 +8,13 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><h1>MT Builder</h1><span id="status" class="pill">مش متصل</span></header>
+<header><h1>MT Builder</h1><div class="row"><button id="ui" type="button"></button><button id="theme" type="button"></button><span id="status" class="pill" data-en="Not connected">مش متصل</span></div></header>
 <main>
   <section class="card" id="connect-card">
-    <p class="hint">شغّل <code>start.command</code> على جهازك والصق الـ Token هنا.</p>
+    <p class="hint" data-en="Run start.command on your computer and paste the token here.">شغّل start.command على جهازك والصق الـ Token هنا.</p>
     <form id="connect" class="row">
       <input id="token" type="password" placeholder="Token" autocomplete="off" required>
-      <button>اتصل</button>
+      <button data-en="Connect">اتصل</button>
     </form>
     <p id="info" class="hint" role="status"></p>
   </section>
@@ -26,7 +26,7 @@
   </section>
   <section id="session" hidden>
     <div class="row">
-      <button id="back" class="ghost">→ الحصص</button>
+      <button id="back" class="ghost" data-en="← Sessions">→ الحصص</button>
       <h2 id="title"></h2>
     </div>
     <nav id="tabs" class="row"></nav>
