@@ -7,7 +7,7 @@ let token = sessionStorage.getItem("mt-token") || "";
 let sessions = [], key = null, data = null, tab = "slides", timer = null, lang = "ar", style = "pure";
 const images = new Map(), ready = new Map(), cards = new Map(), drafts = new Map(), selected = new Set();
 let bulk = null, waiting = [], active = 0;
-const questionsById = new Map();
+const questionsById = new Map(), loaded = new Map(), picked = new Set();
 MathLive.MathfieldElement.fontsDirectory = new URL("vendor/fonts", location.href).href;
 MathLive.MathfieldElement.soundsDirectory = null;
 
@@ -78,7 +78,7 @@ function showList() {
 
 async function open(session) {
   key = session.key;
-  for (const cache of [images, ready, cards, drafts, selected, questionsById]) cache.clear();
+  for (const cache of [images, ready, cards, drafts, selected, questionsById, loaded, picked]) cache.clear();
   tab = "slides";
   $("list").hidden = true;
   $("session").hidden = false;
@@ -255,12 +255,11 @@ function slidesView(state) {
   out.push(el("div", { className: "row" }, progress, el("span", { className: "hint", textContent: `${agreed} / ${state.slides.length} متفق عليها` })));
   const bar = bulkBar(state);
   state.sections.forEach((section, index) => {
-    out.push(el("h3", { textContent: `${section.ar} · ${section.en}` }));
-    state.slides.forEach((s, n) => { if (s.section === index) out.push(cached(s, n + 1)); });
+    out.push(sectionBlock(sectionTitle(state, index), ...state.slides.map((s, n) => (s.section === index ? cached(s, n + 1) : null)).filter(Boolean)));
   });
   const open = state.slides.length - agreed;
   const next = button(open ? `فاضل ${open} سلايد من غير موافقة` : (state.items ? "إعادة توزيع الأسئلة من الأول" : "التالي: الأسئلة والواجب"),
-    (e) => { if (!state.items || confirm("قراراتك على الأسئلة هتتمسح. تكمل؟")) send("/questions", {}, e.target); });
+    (e) => { if (!state.items || confirm("قراراتك على الأسئلة هتتمسح. تكمل؟")) send("/questions", { style }, e.target); });
   next.disabled = open > 0 || data.job.running;
   out.push(next, bar);
   return out.filter(Boolean);
@@ -306,19 +305,22 @@ function partView(part, language) {
   return el("div", {}, ...out);
 }
 
-function questionSide(id, language, number) {
+function questionSide(id, language, number, draft) {
   const body = el("div", {}, el("div", { className: "skeleton short", textContent: "بحمّل السؤال…" }));
   const type = el("b", { textContent: "Question " + number });
   const side = el("div", { className: "qms", dir: language === "ar" ? "rtl" : "ltr", lang: language },
-    el("div", { className: "qhead" }, el("div", {}, type, el("div", { className: "hint", dir: "ltr", textContent: id || "" })),
+    el("div", { className: "qhead" }, el("div", {}, type, el("div", { className: "hint", dir: "ltr", textContent: id || (draft ? "new" : "") })),
       pill(language === "ar" ? "ترجمة" : "English", "ok")),
     body);
-  if (!id) { body.replaceChildren(el("p", { className: "hint", textContent: "لسه مفيش سؤال" })); return side; }
-  if (!questionsById.has(id)) questionsById.set(id, queue(async () => (await api(`/question/${id}`)).json()));
-  questionsById.get(id).then((q) => {
+  const show = (q) => {
     type.textContent = `Question ${number} · ${q.parts.length > 1 ? "Multipart" : TYPES[q.parts[0]?.type] || q.parts[0]?.type || ""}`;
     body.replaceChildren(q.intro ? el("div", { className: "stem" }, rich(q.intro, language)) : "", ...q.parts.map((p) => partView(p, language)));
-  }, (err) => {
+  };
+  if (draft && !id) { show(draft); return side; }
+  if (!id) { body.replaceChildren(el("p", { className: "hint", textContent: "لسه مفيش سؤال" })); return side; }
+  if (loaded.has(id)) { show(loaded.get(id)); return side; }
+  if (!questionsById.has(id)) questionsById.set(id, queue(async () => (await api(`/question/${id}`)).json()));
+  questionsById.get(id).then((q) => { loaded.set(id, q); show(q); }, (err) => {
     questionsById.delete(id);
     body.replaceChildren(el("p", { className: "error", textContent: "ماعرفتش أقرا السؤال من QMS: " + err.message.slice(-200) }));
   });
@@ -334,21 +336,75 @@ function questionCard(state, item) {
   const kept = state.items.filter((i) => i.kind === "live").concat(state.items.filter((i) => i.kind === "homework"));
   const number = kept.indexOf(item) + 1;
   return el("div", { className: "card q" + (item.status === "ok" ? " done" : ""), id: "q-" + item.uid },
-    el("div", { className: "row" }, pill(role), item.status === "ok" ? pill("✓ تمام", "ok") : null),
-    el("div", { className: "pair" }, questionSide(item.en_id, "en", number), questionSide(item.ar_id, "ar", number)),
+    el("div", { className: "row" },
+      el("input", { type: "checkbox", className: "pick", checked: picked.has(item.uid), ariaLabel: "اختار السؤال",
+        onchange: (e) => { if (e.target.checked) picked.add(item.uid); else picked.delete(item.uid); questionBar(state); } }),
+      pill(role), item.kind === "homework" ? pill(`سكشن ${item.section + 1}`) : null,
+      item.status === "ok" ? pill("✓ تمام", "ok") : null),
+    el("div", { className: "pair" }, questionSide(item.en_id, "en", number, item.draft?.en), questionSide(item.ar_id, "ar", number, item.draft?.ar)),
     item.reply ? el("p", { textContent: "Claude: " + item.reply }) : null,
-    item.new_source ? el("div", {}, el("p", { className: "hint", textContent: "سؤال جديد: انشره في Questions Authoring Tool، وبعدين حط الـ id هنا واضغط استبدل." }),
+    item.new_source ? el("details", {}, el("summary", { textContent: "سؤال جديد (مسودة): علشان يدخل الـ MT انشره في Questions Authoring Tool وحط الـ id في «استبدل»" }),
       el("pre", { textContent: item.new_source }), button("نسخ", () => navigator.clipboard.writeText(item.new_source), "ghost")) : null,
     el("div", { className: "row" }, button("✓ تمام", act("ok"), "yes"), button("احذف", act("delete"), "no")),
     el("details", {}, el("summary", { textContent: "استبدل" }), note,
       el("div", { className: "row" }, id, button("استبدل", act("replace")), button("اكتب سؤال جديد", act("write"), "ghost"))));
 }
 
+/* Apply one decision to every ticked question, one after the other. */
+async function decideQuestions(action) {
+  const session = key, state = data.state;
+  const items = state.items.filter((i) => picked.has(i.uid) && (action !== "ok" || i.en_id || i.draft));
+  if (action === "delete" && !confirm(`تحذف ${items.length} سؤال من الحصة؟`)) return;
+  bulk = { done: 0, total: items.length };
+  questionBar(state);
+  const failed = [];
+  for (const item of items) {
+    if (key !== session) break;
+    try {
+      const next = await (await api(`/s/${session}/question`, { uid: item.uid, action, style })).json();
+      if (key === session) data = next; // drawn once at the end: redrawing every card each time is slow
+      picked.delete(item.uid);
+    } catch (err) {
+      failed.push(err.message);
+    }
+    bulk.done++;
+    if (key === session) questionBar(data.state);
+  }
+  bulk = null;
+  if (key !== session) return;
+  draw();
+  if (failed.length) $("error").textContent = `${failed.length} سؤال ماتنفذش عليهم: ${failed[0]}`;
+}
+
+/* Redrawn alone, so ticking does not reload the page. */
+function questionBar(state) {
+  const bar = $("qbar") || el("div", { id: "qbar", className: "bulk" });
+  for (const uid of [...picked]) if (!state.items.some((i) => i.uid === uid)) picked.delete(uid);
+  const all = el("input", { type: "checkbox", className: "pick", checked: picked.size > 0 && picked.size === state.items.length, disabled: Boolean(bulk),
+    onchange: (e) => { picked.clear(); if (e.target.checked) state.items.forEach((i) => picked.add(i.uid)); draw(); } });
+  const act = (text, action, cls) => {
+    const b = button(text, () => decideQuestions(action), cls);
+    b.disabled = !picked.size || Boolean(bulk);
+    return b;
+  };
+  bar.replaceChildren(el("label", { className: "row" }, all, el("span", { textContent: "اختار الكل" })),
+    el("span", { className: "hint", textContent: bulk ? `بنفّذ ${Math.min(bulk.done + 1, bulk.total)} من ${bulk.total}…` : `محدد ${picked.size} من ${state.items.length}` }),
+    act("✓ تمام", "ok", "yes"), act("استبدل (كلود يختار)", "replace", "ghost"), act("اكتب جديد", "write", "ghost"), act("✕ احذف", "delete", "no"));
+  return bar;
+}
+
+/* A block per section, with its name pinned to the top while you are inside it. */
+function sectionBlock(title, ...content) {
+  return el("section", { className: "sec" }, el("h3", { textContent: title }), ...content);
+}
+const sectionTitle = (state, index) => `سكشن ${index + 1} من ${state.sections.length} · ${state.sections[index].ar} · ${state.sections[index].en}`;
+
 function summary(report) {
   const lines = report.sections.map((s, i) => el("div", { className: "row" },
-    el("b", { textContent: "سكشن " + (i + 1) }),
+    el("b", { textContent: `سكشن ${i + 1} · ${data.state.sections[i].ar}` }),
     el("span", { textContent: `${s.slides} شرح · ${s.examples} مثال · ${s.interactive} تفاعلي = ${s.minutes} / ${s.target} دقيقة` }),
-    pill(...VERDICT[s.verdict])));
+    pill(...VERDICT[s.verdict]),
+    s.verdict === "too_short" ? button("ضيف أسئلة جديدة", (e) => send(`/fill/${i}`, { style }, e.target), "ghost") : null));
   return el("div", { className: "card" }, ...lines,
     el("div", { className: "row" }, el("b", { textContent: `الحصة: ${report.minutes} / ${report.planned} دقيقة` }), pill(...VERDICT[report.verdict]),
       pill(`واجب الحصة ${report.homework} (${report.homework_range.join("–")})`,
@@ -362,27 +418,32 @@ function questionsView(state) {
   choose.value = style;
   const out = [summary(data.report), state.note ? el("p", { className: "note", textContent: state.note }) : null,
     el("div", { className: "row" }, ...["ar", "en"].map((l) => button(l.toUpperCase(), () => { lang = l; draw(); }, lang === l ? "on" : "ghost")), choose)];
+  const empty = state.items.filter((i) => !i.en_id && !i.draft).length;
+  const fresh = state.items.map((i) => i.new_source).filter(Boolean);
+  if (empty) out.push(button(`خلي كلود يكتب الأسئلة الناقصة (${empty})`, (e) => send("/write", { style }, e.target), "yes"));
+  if (fresh.length) out.push(button(`نسخ كل الأسئلة الجديدة (${fresh.length})`, () => navigator.clipboard.writeText(fresh.join("\n")), "ghost"));
   const slides = state.slides.filter((s) => s.decision?.action !== "delete");
   state.sections.forEach((section, index) => {
     const live = state.items.filter((i) => i.section === index && i.kind === "live");
     const own = slides.filter((s) => s.section === index);
     const keys = own.map((s) => s.key);
-    out.push(el("h3", { textContent: section[lang] }));
-    live.filter((i) => !keys.includes(i.after)).forEach((i) => out.push(questionCard(state, i)));
+    const block = live.filter((i) => !keys.includes(i.after)).map((i) => questionCard(state, i));
     for (const slide of own) {
-      out.push(el("div", { className: "card slide" }, slide[lang] ? picture(slide, slide.decision?.["new_tex_" + lang] ? "new" : "old", lang) : el("div"),
+      block.push(el("div", { className: "card slide" }, slide[lang] ? picture(slide, slide.decision?.["new_tex_" + lang] ? "new" : "old", lang) : el("div"),
         el("div", {}, el("b", { textContent: "سلايد شرح" }))));
-      live.filter((i) => i.after === slide.key).forEach((i) => out.push(questionCard(state, i)));
+      block.push(...live.filter((i) => i.after === slide.key).map((i) => questionCard(state, i)));
     }
+    out.push(sectionBlock(sectionTitle(state, index), ...block));
   });
   const homework = state.items.filter((i) => i.kind === "homework");
-  out.push(el("h3", { textContent: `واجب الحصة (${homework.length})` }), ...homework.map((i) => questionCard(state, i)));
+  out.push(sectionBlock(`واجب الحصة (${homework.length})`, ...homework.map((i) => questionCard(state, i))));
   const recap = (l) => el("div", {}, el("span", { className: "label", textContent: l === "en" ? "English" : "عربي" }),
     state.recap?.[l] ? picture({ key: "recap", decision: { ["new_tex_" + l]: state.recap[l] } }, "new", l)
       : el("p", { className: "hint", textContent: "لسه مفيش ملخص" }));
   out.push(el("div", { className: "card" }, el("b", { textContent: "سلايد الملخص" }),
     el("div", { className: "pair" }, recap("en"), recap("ar")),
     button("أعد كتابة الملخص", (e) => send("/recap", {}, e.target), "ghost")));
+  out.push(questionBar(state));
   return out;
 }
 

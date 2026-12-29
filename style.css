@@ -87,3 +87,6 @@ span[data-node-type=blank-line]{display:inline-block;min-width:80px;border-botto
 .letter{flex:none;width:34px;height:34px;display:grid;place-items:center;border:1px solid #86b93b;border-radius:50%;color:#5a8a1f;font-weight:700}
 .answer{padding:12px 14px;margin-top:10px}.answer>b{display:block;color:#5a8a1f}
 .skeleton.short{aspect-ratio:auto;height:90px}
+.sec{margin-bottom:26px}
+.sec>h3{position:sticky;top:0;z-index:4;background:linear-gradient(90deg,#1f4fb5,#6d3fc4);color:#fff;border:0;border-radius:12px;padding:10px 16px;font-size:17px;box-shadow:0 6px 16px #00000033}
+.q:has(>.row>.pick:checked){box-shadow:0 0 0 2px var(--accent)}
